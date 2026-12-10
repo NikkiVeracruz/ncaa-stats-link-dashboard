@@ -134,13 +134,20 @@ class LinkCapture(Base):
             "https://www.espn.com/%s/boxscore/_/gameId/%s?x=1" % (league, gid),       # extra query
             "https://www.espn.com/%s/boxscore/_/gameId/%s#frag" % (league, gid),      # fragment
             "https://www.espn.com/%s/boxscore/_/gameId/%s/../../x" % (league, gid),   # path tricks
-            "https://www.espn.com/%s/boxscore/_/gameId/%s/Bad_Slug" % (league, gid),  # unexpected tail
+            "https://www.espn.com/%s/boxscore/_/gameId/%s/a b" % (league, gid),       # whitespace in the tail
+            "https://www.espn.com/%s/boxscore/_/gameId/%s/a%%5Cb\\c" % (league, gid),  # backslash in the tail
             "https://www.espn.com/%s/boxscore?gameId=%s" % (league, gid),             # query form only allowed for the live page
             "https://www.espn.com/%s/boxscore/_/gameId/%s/a/b" % (league, gid),
             "javascript:alert(1)", "", None, 5, ["x"],
         ]
         for url in bad:
             self.assertIsNone(espn_url(url, league, "boxscore", gid), url)
+        # Real case from Dec 9 2026: ESPN's own game-page address has a non-English letter in its name part.
+        real = "https://www.espn.com/%s/game/_/gameId/401929006/hawai\u02bbi-hilo-hawaii" % league
+        self.assertEqual(espn_url(real, league, "game", "401929006"), real)
+        for odd in ("st-john-s-saint-mary-s", "a.b-c", "texas-a-m-corpus-christi"):
+            addr = "https://www.espn.com/%s/game/_/gameId/%s/%s" % (league, gid, odd)
+            self.assertEqual(espn_url(addr, league, "game", gid), addr, odd)
         live = "https://www.espn.com/%s/game?gameId=%s" % (league, gid)
         self.assertEqual(espn_url(live, league, "game", gid), live)
         self.assertIsNone(espn_url(live + "&x=1", league, "game", gid))

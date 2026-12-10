@@ -19,7 +19,7 @@ FINAL={"STATUS_FINAL","STATUS_FULL_TIME","STATUS_FINAL_OVERTIME"}
 ESPN_HOSTS={"www.espn.com","espn.com"}
 ESPN_LEAGUE={"FBS":"college-football","FCS":"college-football","MBB":"mens-college-basketball","WBB":"womens-college-basketball"}
 ESPN_REL={"summary":("game_page","game"),"live":("game_page","game"),"boxscore":("box_score","boxscore"),"pbp":("play_by_play","playbyplay")}
-ESPN_SLUG=re.compile(r"[a-z0-9-]{1,120}")
+ESPN_SLUG=re.compile(r"[^/\\?#\s]{1,200}")  # the cosmetic name part of a game address (can hold non-English letters, e.g. hawaiʻi)
 MAX_NOTES=100
 
 class IdentityConflict(ValueError):
