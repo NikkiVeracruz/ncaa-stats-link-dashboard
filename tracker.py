@@ -1,7 +1,7 @@
 """Standalone NCAA tracker. ESPN data and independently reviewed optional links.
 Atomic current/forward-only archive feed; no school-site scraping or historical backfill.
 """
-import argparse,csv,json,os,tempfile
+import argparse,csv,json,os,re,tempfile
 from link_enrichment import apply_links, match
 from datetime import date,datetime,timedelta,timezone
 from pathlib import Path
@@ -14,6 +14,16 @@ SCOREBOARDS={"FBS":"https://stats.ncaa.org/contests/scoreboards?division=11&spor
 SLUGS={"FBS":"football","FCS":"football","MBB":"mens-basketball","WBB":"womens-basketball"}
 TERMINAL={"STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED","STATUS_ABANDONED"}
 FINAL={"STATUS_FINAL","STATUS_FULL_TIME","STATUS_FINAL_OVERTIME"}
+# ESPN's own per-game pages. Only addresses ESPN itself put on the game are kept, and only
+# after they pass strict checks (see espn_url); nothing is built or guessed.
+ESPN_HOSTS={"www.espn.com","espn.com"}
+ESPN_LEAGUE={"FBS":"college-football","FCS":"college-football","MBB":"mens-college-basketball","WBB":"womens-college-basketball"}
+ESPN_REL={"summary":("game_page","game"),"live":("game_page","game"),"boxscore":("box_score","boxscore"),"pbp":("play_by_play","playbyplay")}
+ESPN_SLUG=re.compile(r"[a-z0-9-]{1,120}")
+MAX_NOTES=100
+
+class IdentityConflict(ValueError):
+    """Two reports about the same ESPN game ID disagree. The game is set aside, never merged."""
 
 def directory():
     with (ROOT/"school_directory.csv").open(newline="") as f: rows=list(csv.DictReader(f))
@@ -27,6 +37,38 @@ def school_link(key,rows,group):
     # Common platform navigation path, NOT a verified game report.
     schedule=base+"/sports/"+SLUGS[group]+"/schedule" if r["platform"] in ("sidearm","sidearm_legacy","wmt") else None
     return {"name":r["name"],"website":base,"schedule_shortcut":schedule}
+
+def espn_url(href,league,page,game_id):
+    """The address if it is ESPN's https page of this kind for exactly this game, otherwise None."""
+    if not isinstance(href,str):return None
+    try:
+        u=urlsplit(href)
+        port=u.port
+    except ValueError:return None
+    if u.scheme!="https" or u.hostname not in ESPN_HOSTS or u.username or u.password or port not in (None,443) or u.fragment:return None
+    parts=u.path.strip("/").split("/")
+    if parts[:2]!=[league,page]:return None
+    # /<league>/<page>/_/gameId/<id>[/<slug>]
+    if parts[2:5]==["_","gameId",game_id] and not u.query and (len(parts)==5 or len(parts)==6 and ESPN_SLUG.fullmatch(parts[5])):return href
+    # Live game page: /<league>/game?gameId=<id>
+    if page=="game" and len(parts)==2 and u.query=="gameId="+game_id:return href
+    return None
+
+def espn_links(event,group,game_id):
+    """ESPN's own game page, box score and play-by-play addresses from the scoreboard event."""
+    found={}
+    links=event.get("links")
+    if not isinstance(links,list):return found
+    for item in links:
+        if not isinstance(item,dict) or not isinstance(item.get("rel"),list):continue
+        for rel in item["rel"]:
+            if isinstance(rel,str) and rel in ESPN_REL:
+                key,page=ESPN_REL[rel]
+                if key not in found:
+                    url=espn_url(item.get("href"),ESPN_LEAGUE[group],page,game_id)
+                    if url:found[key]=url
+                break
+    return found
 
 def read_overrides(path):
     if not path.exists():return []
@@ -42,6 +84,7 @@ def from_event(event,group,idx,rows,overrides):
     family=SPORTS[group][2]
     g["key"]=family+":"+g["espn_game_id"]
     g["start_utc"]=event["date"]
+    g["espn_links"]=espn_links(event,group,g["espn_game_id"])
     rawstatus=event.get("status") or {}
     typ=rawstatus.get("type") or {}
     state=typ.get("state")
@@ -79,18 +122,35 @@ def from_event(event,group,idx,rows,overrides):
 def team_conflict(a,b):
     return any(a.get(s) and b.get(s) and a[s]!=b[s] for s in ("home","away"))
 
+def identity_relation(a,b):
+    """How two reports of one game's team IDs relate: same, swapped (home and away reversed), or different."""
+    if not team_conflict(a,b):return "same"
+    flipped={"home":b.get("away"),"away":b.get("home")}
+    if not team_conflict(a,flipped) and any(a.get(s) and flipped.get(s) for s in ("home","away")):return "swapped"
+    return "different"
+
+def matchup(g):
+    return f"{g.get('away_team')} at {g.get('home_team')}"
+
 def merge_game(g,h):
-    if any(g[k]!=h[k] for k in ("date_et","start_utc")) or team_conflict(g["team_ids"],h["team_ids"]):raise ValueError("Conflicting game identity "+g["key"])
-    if g["completed"] and h["completed"] and any(g[k]!=h[k] for k in ("home_score","away_score")):raise ValueError("Conflicting final scores "+g["key"])
+    if any(g[k]!=h[k] for k in ("date_et","start_utc")):raise IdentityConflict("Conflicting game date or start time "+g["key"])
+    relation=identity_relation(g["team_ids"],h["team_ids"])
+    if relation=="different":raise IdentityConflict("Conflicting game teams "+g["key"])
+    if g["completed"] and h["completed"]:
+        other=(h["away_score"],h["home_score"]) if relation=="swapped" else (h["home_score"],h["away_score"])
+        if (g["home_score"],g["away_score"])!=other:raise IdentityConflict("Conflicting final scores "+g["key"])
     # Within a poll, prefer final over live, live over scheduled.
     rank=lambda x: (x["completed"],x["state"]=="in",sum(bool(v) for v in x["team_ids"].values()))
     best=dict(max((g,h),key=rank))
     best["sports"]=sorted(set(g["sports"]+h["sports"]))
     best["scoreboards"]={**g["scoreboards"],**h["scoreboards"]}
+    best["espn_links"]={**g.get("espn_links",{}),**h.get("espn_links",{})}
     return best
 
-def collect(days,idx,rows,overrides,fetcher=fetch_bytes,groups=None):
-    games={}
+def collect(days,idx,rows,overrides,fetcher=fetch_bytes,groups=None,notes=None):
+    """One poll of ESPN. A game whose own reports disagree is set aside and noted; it never stops the run."""
+    notes=[] if notes is None else notes
+    games={};set_aside=set();wanted={d.isoformat() for d in days}
     for day in sorted(set(days)):
         for group,(sport,groupid,_) in SPORTS.items():
             if groups is not None and group not in groups.get(day,set()):continue
@@ -103,9 +163,14 @@ def collect(days,idx,rows,overrides,fetcher=fetch_bytes,groups=None):
             if not isinstance(events,list) or len(events)>=500:raise ValueError(f"Incomplete scoreboard {group} {day}")
             for event in events:
                 g=from_event(event,group,idx,rows,overrides)
-                if g["date_et"] not in {d.isoformat() for d in days}:continue
+                if g["date_et"] not in wanted:continue
                 key=g["key"]
-                games[key]=merge_game(games[key],g) if key in games else g
+                if key in set_aside:continue
+                try:
+                    games[key]=merge_game(games[key],g) if key in games else g
+                except IdentityConflict as exc:
+                    games.pop(key,None);set_aside.add(key)
+                    notes.append({"key":key,"kind":"set_aside","detail":f"ESPN's lists disagree about {matchup(g)}; left out of this update ({exc})."})
     return games
 
 def display_day(now):
@@ -134,7 +199,8 @@ def requested_days(now,prior):
                 groups.setdefault(d,set()).update(g["sports"])
     return groups
 
-def make_feed(games,prior,cutoff,today,now,observations=None):
+def make_feed(games,prior,cutoff,today,now,observations=None,notes=None):
+    notes=[] if notes is None else notes
     cutoff=cutoff.isoformat()
     if prior and prior.get("archive_start")!=cutoff:raise ValueError("Archive start cannot change silently")
     archive={g["key"]:g for g in prior.get("archive",[]) if g["completed"] and g["date_et"]>=cutoff}
@@ -143,10 +209,26 @@ def make_feed(games,prior,cutoff,today,now,observations=None):
     active={k:g for k,g in previous.items() if not g["completed"] and g["status"] not in TERMINAL}
     for key,g in games.items():
         old=previous.get(key)
-        if old and team_conflict(old["team_ids"],g["team_ids"]):raise ValueError("Game identity conflict "+key)
+        if old:
+            # ESPN sometimes reverses home/away (mostly at neutral sites) or corrects a team ID.
+            # Neither may stop the run. A finished result is never rewritten; an unfinished game follows ESPN.
+            relation=identity_relation(old["team_ids"],g["team_ids"])
+            if relation!="same":
+                if old["completed"]:
+                    notes.append({"key":key,"kind":"kept_final_result","detail":f"ESPN now lists {matchup(g)}; the finished record {matchup(old)} was kept."})
+                    g=dict(old)
+                elif relation=="swapped":
+                    notes.append({"key":key,"kind":"sides_swapped","detail":f"Home and away reversed since the last update ({matchup(old)} is now {matchup(g)}); following ESPN."})
+                else:
+                    same_names=(old.get("home_team"),old.get("away_team"))==(g.get("home_team"),g.get("away_team"))
+                    what=f"ESPN gave a team a new ID but the same name ({matchup(g)})" if same_names else f"ESPN changed the teams ({matchup(old)} is now {matchup(g)})"
+                    notes.append({"key":key,"kind":"teams_changed","detail":f"{what} since the last update; following ESPN."})
         if key in archive:
-            if old["date_et"]!=g["date_et"]:raise ValueError("Archived game date conflict "+key)
-            if not g["completed"]:g=dict(old)
+            if old["date_et"]!=g["date_et"]:
+                notes.append({"key":key,"kind":"kept_final_result","detail":f"ESPN now dates {matchup(g)} {g['date_et']}; the finished record dated {old['date_et']} was kept."})
+                g=dict(old)
+            elif not g["completed"]:g=dict(old)
+        if old:g["espn_links"]={**old.get("espn_links",{}),**g.get("espn_links",{})}
         if g["completed"]:
             g["final_seen_at"]=(old.get("final_seen_at") if old else None) or now.isoformat()
         if old and old["date_et"]==g["date_et"] and old["team_ids"]==g["team_ids"]:
@@ -167,7 +249,7 @@ def make_feed(games,prior,cutoff,today,now,observations=None):
         if any(d in window_days(s,today) for s in g["sports"]) or (not g["completed"] and g["status"] not in TERMINAL and d<today):
             current.append(g)
     order=lambda g:(g["date_et"],g["start_utc"],g["key"])
-    return {"archive_start":cutoff,"updated_at":now.isoformat(),"current":sorted(current,key=order),"archive":sorted(archive.values(),key=order,reverse=True),"scoreboards":SCOREBOARDS,"display_day":today.isoformat(),"optional_discovery_source":"reviewed_links_only"}
+    return {"archive_start":cutoff,"updated_at":now.isoformat(),"current":sorted(current,key=order),"archive":sorted(archive.values(),key=order,reverse=True),"scoreboards":SCOREBOARDS,"display_day":today.isoformat(),"optional_discovery_source":"reviewed_links_only","identity_notes":notes[:MAX_NOTES]}
 
 def write_feed(path,data):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -189,13 +271,15 @@ def main():
     if not prior and cutoff!=now.astimezone(EASTERN).date():raise ValueError("New archive starts today; no historical backfill")
     idx,rows=directory()
     groups=requested_days(now,prior)
-    games=collect(sorted(groups),idx,rows,read_overrides(ROOT.parent/"reviewed_reports.json"),groups=groups)
+    notes=[]
+    games=collect(sorted(groups),idx,rows,read_overrides(ROOT.parent/"reviewed_reports.json"),groups=groups,notes=notes)
     # Older dates outside display windows are only for resolving tracked games, not backfills.
     known={g["key"] for g in prior.get("current",[])+prior.get("archive",[])}
     games={k:g for k,g in games.items() if k in known or any(date.fromisoformat(g["date_et"]) in window_days(s,today) for s in g["sports"])}
-    data=make_feed(games,prior,cutoff,today,now,read_overrides(a.observations))
+    data=make_feed(games,prior,cutoff,today,now,read_overrides(a.observations),notes)
+    for n in data["identity_notes"]:print("IDENTITY NOTE",json.dumps(n),flush=True)
     if "university_discovery" in prior:
         data["university_discovery"]=prior["university_discovery"]
     write_feed(a.output,data)
-    print("TRACKER",json.dumps({"today":today.isoformat(),"current":len(data["current"]),"archive":len(data["archive"]),"schedule_shortcuts":sum(any(s and s["schedule_shortcut"] for s in g["schools"].values()) for g in data["current"]),"reviewed_reports":sum(bool(g["reports"]) for g in data["current"]),"source":"ESPN and reviewed link observations","display_day":today.isoformat(),"optional_discovery_source":data["optional_discovery_source"],"game_centers":sum(any(r.get("kind")=="game_center" for r in g["reports"]) for g in data["current"])}))
+    print("TRACKER",json.dumps({"today":today.isoformat(),"current":len(data["current"]),"archive":len(data["archive"]),"schedule_shortcuts":sum(any(s and s["schedule_shortcut"] for s in g["schools"].values()) for g in data["current"]),"reviewed_reports":sum(bool(g["reports"]) for g in data["current"]),"source":"ESPN and reviewed link observations","display_day":today.isoformat(),"optional_discovery_source":data["optional_discovery_source"],"game_centers":sum(any(r.get("kind")=="game_center" for r in g["reports"]) for g in data["current"]),"identity_notes":len(data["identity_notes"]),"espn_links":{k:sum(k in g.get("espn_links",{}) for g in data["current"]) for k in ("game_page","box_score","play_by_play")}}))
 if __name__=="__main__":main()
