@@ -32,4 +32,4 @@ for k, v in sorted(total.items(), key=str):
     print("  ", k, v)
 print("EVENTS WITH A GAP:", len(missing))
 for m in missing[:25]:
-    print("  ", json.dumps(m)[:700])
+    print("  ", json.dumps(m, default=str)[:900])
