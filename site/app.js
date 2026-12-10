@@ -9,12 +9,24 @@ function link(label,url){try{const u=new URL(url);if(u.protocol!=="https:"||u.us
 function addLink(parent,label,url){const a=link(label,url);if(a)parent.append(a)}
 function localTime(v){try{return new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hour:"numeric",minute:"2-digit",timeZoneName:"short"}).format(new Date(v))}catch{return ""}}
 function matches(g,q){return [g.home_team,g.away_team,...Object.values(g.schools||{}).filter(Boolean).map(s=>s.name)].join(" ").toLowerCase().includes(q.toLowerCase())}
+function espnChoices(g){
+ // ESPN's own pages for this exact game. Before the game: its game page. Once play starts: box score and play-by-play.
+ const l=g.espn_links||{},out=[];
+ if(g.state==="pre"){if(l.game_page)out.push(["ESPN game page",l.game_page]);return out}
+ if(l.box_score)out.push(["ESPN box score",l.box_score]);
+ if(l.play_by_play)out.push(["ESPN play-by-play",l.play_by_play]);
+ if(l.game_page&&(g.state==="in"||!out.length))out.push([g.state==="in"?"ESPN live game page":"ESPN game page",l.game_page]);
+ return out
+}
 function gameCard(g){const e=node("article",undefined,"game");const state=g.completed?"Final":g.status_text; e.append(node("div",g.date_et+" · "+(g.state==="pre"?localTime(g.start_utc):state),"meta"));if(g.state==="in")e.append(node("div","Period "+(g.period??"—")+" · "+(g.clock??"—"),"live"));for(const side of ["away","home"]){const row=node("div",undefined,"team");row.append(node("span",g[side+"_team"]),node("strong",g[side+"_score"]??"—"));e.append(row)}if(g.neutral_site)e.append(node("small","Neutral site"));
-const links=node("div",undefined,"links");for(const r of g.reports||[])addLink(links,(reportLabels[r.kind||"box_score"]||"Reviewed report")+" — "+r.school,r.url);for(const side of ["home","away"]){const s=g.schools?.[side];if(!s)continue;if(s.schedule_shortcut)addLink(links,g[side+"_team"]+" — school schedule",s.schedule_shortcut);addLink(links,g[side+"_team"]+" — athletics website",s.website)}for(const [sport,url] of Object.entries(g.scoreboards||{}))addLink(links,labels[sport]+" — NCAA scoreboard",url);e.append(links,node("small","Locate the matchup on "+g.date_et+". Open Game Center or a school schedule to locate the report. Links are optional; absence does not mean a report is unavailable."));return e}
+const links=node("div",undefined,"links");const espn=espnChoices(g);for(const [label,url] of espn)addLink(links,label,url);for(const r of g.reports||[])addLink(links,(reportLabels[r.kind||"box_score"]||"Reviewed report")+" — "+r.school,r.url);for(const side of ["home","away"]){const s=g.schools?.[side];if(!s)continue;if(s.schedule_shortcut)addLink(links,g[side+"_team"]+" — school schedule",s.schedule_shortcut);addLink(links,g[side+"_team"]+" — athletics website",s.website)}for(const [sport,url] of Object.entries(g.scoreboards||{}))addLink(links,labels[sport]+" — NCAA scoreboard",url);e.append(links,node("small","Locate the matchup on "+g.date_et+". Open Game Center or a school schedule to locate the report. Links are optional; absence does not mean a report is unavailable."+(espn.length?" ESPN links open this exact game on ESPN; they are ESPN's pages, not the official NCAA record.":"")));return e}
 function guide(sport){
  const football=sport==="FBS"||sport==="FCS", e=node("div",undefined,"guide");
  e.append(node("h3","Finding official "+labels[sport]+" reports"),node("p","This tracker is a shortcut for trained agents, not the official statistics source. Game tracking is independent of report availability. Links are added when reliably found; missing links never prevent archiving."));
  const entries=[
+ ["ESPN game page","Opens ESPN's page for this exact game. It is available before the game starts and becomes ESPN's live game page once play begins."],
+ ["ESPN box score","Appears once the game starts. Opens ESPN's player-by-player statistics for this game. This is ESPN's own record, not the official NCAA box score."],
+ ["ESPN play-by-play","Appears once the game starts. Opens ESPN's play-by-play for this game, in the order ESPN recorded it."],
  ["School schedule","Opens that school's sport-specific schedule. Find the opponent and game date (Ctrl+F or Cmd+F can help). Select Game Center, Box Score, Stats, Gamebook or PDF Box Score. If the shortcut is unavailable, use Athletics Website."],
  ["Athletics website","Opens the school athletics homepage. Select "+(football?"Football":"the correct "+(sport==="MBB"?"men’s":"women’s")+" basketball sport")+", then Schedule. Find the matchup. Try the other school's website if needed."],
  ["Official Game Center","Opens the individual matchup page, which may be available before kickoff or tipoff. After the game, look for Game Info, Stats, Box Score, PDF Box Score, Gamebook or Downloads."],
