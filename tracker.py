@@ -21,6 +21,9 @@ ESPN_LEAGUE={"FBS":"college-football","FCS":"college-football","MBB":"mens-colle
 ESPN_REL={"summary":("game_page","game"),"live":("game_page","game"),"boxscore":("box_score","boxscore"),"pbp":("play_by_play","playbyplay")}
 ESPN_SLUG=re.compile(r"[^/\\?#\s]{1,200}")  # the cosmetic name part of a game address (can hold non-English letters, e.g. hawaiʻi)
 MAX_NOTES=100
+# An unfinished game this many days old is no longer chased. After a pause this is what keeps the tracker
+# from fetching or showing games played while it was off (no catch-up, no backfill).
+RECONCILE_DAYS=7
 
 class IdentityConflict(ValueError):
     """Two reports about the same ESPN game ID disagree. The game is set aside, never merged."""
@@ -195,7 +198,7 @@ def requested_days(now,prior):
     for g in prior.get("current",[]):
         if not g["completed"] and g["status"] not in TERMINAL:
             d=date.fromisoformat(g["date_et"])
-            if d<day and any(d not in window_days(s,day) for s in g["sports"]):
+            if d<day and (day-d).days<=RECONCILE_DAYS and any(d not in window_days(s,day) for s in g["sports"]):
                 groups.setdefault(d,set()).update(g["sports"])
     return groups
 
@@ -207,6 +210,11 @@ def make_feed(games,prior,cutoff,today,now,observations=None,notes=None):
     previous={g["key"]:g for g in prior.get("current",[])}
     previous.update(archive)
     active={k:g for k,g in previous.items() if not g["completed"] and g["status"] not in TERMINAL}
+    stale={k for k,g in active.items() if (today-date.fromisoformat(g["date_et"])).days>RECONCILE_DAYS}
+    if stale:
+        days=sorted(active[k]["date_et"] for k in stale)
+        notes.append({"key":"*","kind":"aged_out","detail":f"{len(stale)} unfinished games dated {days[0]} to {days[-1]} were more than {RECONCILE_DAYS} days old and were removed from the current list; no catch-up was attempted."})
+        for k in stale:del active[k]
     for key,g in games.items():
         old=previous.get(key)
         if old:

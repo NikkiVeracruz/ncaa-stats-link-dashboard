@@ -59,3 +59,6 @@ What changed in the code:
 - Tests: `tests/test_espn_links_identity.py` (real failing games, link validation, same-update conflicts) and `tests/test_site_espn_links.py` (runs the page script in Node).
 
 Before the tracker can be switched back on, the owner must decide how to treat the gap since the last published update (November 24, 15:43 UTC); no historical backfill is approved.
+
+## Gap after the pause — December 10, 2026
+Before the tracker is switched back on, unfinished games more than 7 days old (`RECONCILE_DAYS`) are no longer requested from ESPN or shown; they are removed from the current list with one `aged_out` note. This keeps the tracker from fetching or showing games played while it was off. The completed-game archive (November 23-24) is untouched and the archive start date does not change. Tests: `tests/test_resume_gap.py`; replaying the real saved November 24 feed on December 10 requests only December 9-16, drops 268 stale unfinished games and keeps all 83 archived games. The page now says that games played between November 24 and the December 10 restart are not in the archive.
