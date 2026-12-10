@@ -1,0 +1,19 @@
+name: ESPN read-only coverage trial (temporary branch only)
+on:
+  push:
+    branches: ['trial/espn-readonly-20261210']
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only ESPN trial (prints a report, saves nothing)
+        run: python -I trial_espn_readonly.py
