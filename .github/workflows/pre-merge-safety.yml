@@ -58,6 +58,15 @@ jobs:
           print("HOCKEY GAMES", len(hockey), "BY STATE", dict(collections.Counter(g["state"] for g in hockey)))
           print("HOCKEY LINK KINDS", dict(collections.Counter(k for g in hockey for k in g.get("espn_links", {}))))
           print("NOTE KINDS", dict(collections.Counter(n["kind"] for n in feed["identity_notes"])))
+          done = [g for g in hockey if g["completed"]]
+          print("HOCKEY FINISHED", len(done), "WITH SITE BOX LINK", sum(bool(g.get("site_box_score")) for g in done))
+          print("HOCKEY SITE", feed.get("hockey_site"))
+          for g in done:
+              if not g.get("site_box_score"):
+                  print("   FINISHED, NO SITE LINK:", g["date_et"], g["sports"][0], g["away_team"], g["away_score"], "@", g["home_team"], g["home_score"])
+          for g in done:
+              if g.get("site_box_score"):
+                  assert g["site_box_score"].startswith("https://www.collegehockeyinc.com/box/final/" + g["date_et"].replace("-", "") + "/"), g["site_box_score"]
           PY
       - name: Install PDF text verification tool for isolated trial
         if: github.head_ref == 'research/bounded-vanderbilt-report-discovery' || github.head_ref == 'feat/verified-wmt-school-pdf-expansion' || github.head_ref == 'feat/wmt-basketball-both-sports' || github.head_ref == 'research/wmt-24-school-batch' || github.head_ref == 'feat/activate-verified-wmt-batch'

@@ -1,8 +1,11 @@
 """Standalone NCAA tracker. ESPN data and independently reviewed optional links.
 Atomic current/forward-only archive feed; no school-site scraping or historical backfill.
+One narrow exception (DEC-011): finished college hockey games get a Box score link read from College Hockey, Inc.
+(see hockey_site_links.py for its safeguards).
 """
 import argparse,csv,json,os,re,tempfile
 from link_enrichment import apply_links, match
+from hockey_site_links import attach as attach_site_links
 from datetime import date,datetime,timedelta,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -262,6 +265,8 @@ def make_feed(games,prior,cutoff,today,now,observations=None,notes=None):
                 g=dict(old)
             elif not g["completed"]:g=dict(old)
         if old:g["espn_links"]={**old.get("espn_links",{}),**g.get("espn_links",{})}
+        # A hockey box score link, once found, stays with the game (the site's weekly page moves on).
+        if old and old.get("site_box_score") and not g.get("site_box_score") and old["date_et"]==g["date_et"]:g["site_box_score"]=old["site_box_score"]
         if g["completed"]:
             g["final_seen_at"]=(old.get("final_seen_at") if old else None) or now.isoformat()
         if old and old["date_et"]==g["date_et"] and old["team_ids"]==g["team_ids"]:
@@ -309,7 +314,10 @@ def main():
     # Older dates outside display windows are only for resolving tracked games, not backfills.
     known={g["key"] for g in prior.get("current",[])+prior.get("archive",[])}
     games={k:g for k,g in games.items() if k in known or any(date.fromisoformat(g["date_et"]) in window_days(s,today) for s in g["sports"])}
+    site=attach_site_links(games,prior,now,notes)
     data=make_feed(games,prior,cutoff,today,now,read_overrides(a.observations),notes)
+    data["hockey_site"]={"checked_at":now.isoformat(),"paused_until":site["paused_until"],"requests":site["requests"]}
+    print("HOCKEY SITE LINKS",json.dumps({**site,"games_with_link":sum(bool(g.get("site_box_score")) for g in data["current"])}),flush=True)
     for n in data["identity_notes"]:print("IDENTITY NOTE",json.dumps(n),flush=True)
     if "university_discovery" in prior:
         data["university_discovery"]=prior["university_discovery"]
