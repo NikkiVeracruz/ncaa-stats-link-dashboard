@@ -6,18 +6,23 @@ from link_enrichment import apply_links, match
 from datetime import date,datetime,timedelta,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from ncaa_poc import SPORTS,EASTERN,fetch_bytes,parse_event,scoreboard_url,clean_id
+from ncaa_poc import SPORTS,HOCKEY,EASTERN,fetch_bytes,parse_event,scoreboard_url,clean_id
 from university_probe import ROOT,index,resolve,identity,norm,host
 from published_link_probe import allowed_url
 
 SCOREBOARDS={"FBS":"https://stats.ncaa.org/contests/scoreboards?division=11&sport_code=MFB","FCS":"https://stats.ncaa.org/contests/scoreboards?division=12&sport_code=MFB","MBB":"https://stats.ncaa.org/contests/scoreboards?division=1&sport_code=MBB","WBB":"https://stats.ncaa.org/contests/scoreboards?division=1&sport_code=WBB"}
 SLUGS={"FBS":"football","FCS":"football","MBB":"mens-basketball","WBB":"womens-basketball"}
+# Hockey (DEC-010) is optional: if ESPN fails for hockey, or a hockey record is malformed, that is noted and skipped.
+# It must never stop basketball or football from updating. The original four still stop the run on any error, as before.
+# No NCAA scoreboard address and no school schedule shortcut are given for hockey: neither has been verified.
+TRACKED={**SPORTS,**HOCKEY}
+OPTIONAL=frozenset(HOCKEY)
 TERMINAL={"STATUS_CANCELED","STATUS_CANCELLED","STATUS_POSTPONED","STATUS_ABANDONED"}
 FINAL={"STATUS_FINAL","STATUS_FULL_TIME","STATUS_FINAL_OVERTIME"}
 # ESPN's own per-game pages. Only addresses ESPN itself put on the game are kept, and only
 # after they pass strict checks (see espn_url); nothing is built or guessed.
 ESPN_HOSTS={"www.espn.com","espn.com"}
-ESPN_LEAGUE={"FBS":"college-football","FCS":"college-football","MBB":"mens-college-basketball","WBB":"womens-college-basketball"}
+ESPN_LEAGUE={"FBS":"college-football","FCS":"college-football","MBB":"mens-college-basketball","WBB":"womens-college-basketball","MIH":"mens-college-hockey","WIH":"womens-college-hockey"}
 ESPN_REL={"summary":("game_page","game"),"live":("game_page","game"),"boxscore":("box_score","boxscore"),"pbp":("play_by_play","playbyplay")}
 ESPN_SLUG=re.compile(r"[^/\\?#\s]{1,200}")  # the cosmetic name part of a game address (can hold non-English letters, e.g. hawaiʻi)
 MAX_NOTES=100
@@ -38,7 +43,7 @@ def school_link(key,rows,group):
     u=urlsplit(base)
     if not u.hostname or u.path or u.query or u.fragment or not allowed_url(base,r["site"]):return None
     # Common platform navigation path, NOT a verified game report.
-    schedule=base+"/sports/"+SLUGS[group]+"/schedule" if r["platform"] in ("sidearm","sidearm_legacy","wmt") else None
+    schedule=base+"/sports/"+SLUGS[group]+"/schedule" if r["platform"] in ("sidearm","sidearm_legacy","wmt") and group in SLUGS else None
     return {"name":r["name"],"website":base,"schedule_shortcut":schedule}
 
 def espn_url(href,league,page,game_id):
@@ -84,7 +89,7 @@ def from_event(event,group,idx,rows,overrides):
     if not g:raise ValueError("Malformed game")
     comp=event["competitions"][0]
     sides={s["homeAway"]:s["team"] for s in comp["competitors"]}
-    family=SPORTS[group][2]
+    family=TRACKED[group][2]
     g["key"]=family+":"+g["espn_game_id"]
     g["start_utc"]=event["date"]
     g["espn_links"]=espn_links(event,group,g["espn_game_id"])
@@ -110,7 +115,7 @@ def from_event(event,group,idx,rows,overrides):
     g["schools"]={s:school_link(keys[s],rows,group) for s in keys}
     g["school_keys"]=keys
     g["team_names"]={s:sorted({norm(sides[s].get(f)) for f in ("displayName","shortDisplayName","location")} - {""}) for s in sides}
-    g["scoreboards"]={group:SCOREBOARDS[group]}
+    g["scoreboards"]={group:SCOREBOARDS[group]} if group in SCOREBOARDS else {}
     names={s:{norm(sides[s].get(f)) for f in ("displayName","shortDisplayName","location")} for s in sides}
     g["reports"]=[]
     for r in overrides:
@@ -153,19 +158,37 @@ def merge_game(g,h):
 def collect(days,idx,rows,overrides,fetcher=fetch_bytes,groups=None,notes=None):
     """One poll of ESPN. A game whose own reports disagree is set aside and noted; it never stops the run."""
     notes=[] if notes is None else notes
-    games={};set_aside=set();wanted={d.isoformat() for d in days}
+    games={};set_aside=set();wanted={d.isoformat() for d in days};unavailable=set()
+    def give_up(group,day,why):
+        # Optional sports only: say so once per run and move on.
+        if group not in unavailable:
+            unavailable.add(group)
+            notes.append({"key":group,"kind":"sport_unavailable","detail":f"{group} games could not be updated this time ({why}, {day}); the {group} list may be out of date. Other sports were not affected."})
     for day in sorted(set(days)):
-        for group,(sport,groupid,_) in SPORTS.items():
+        for group,(sport,groupid,_) in TRACKED.items():
             if groups is not None and group not in groups.get(day,set()):continue
             url=scoreboard_url(sport,groupid,day)
+            optional=group in OPTIONAL
             try:
                 payload=json.loads(fetcher(url))
             except Exception as exc:
+                if optional:
+                    give_up(group,day,"ESPN did not answer");continue
                 raise RuntimeError(f"Scoreboard request failed: {group} {day}: {exc}") from exc
+            if optional and not isinstance(payload,dict):
+                give_up(group,day,"ESPN's answer was not understood");continue
             events=payload.get("events")
-            if not isinstance(events,list) or len(events)>=500:raise ValueError(f"Incomplete scoreboard {group} {day}")
+            if not isinstance(events,list) or len(events)>=500:
+                if optional:
+                    give_up(group,day,"ESPN's list looked incomplete");continue
+                raise ValueError(f"Incomplete scoreboard {group} {day}")
+            skipped=0
             for event in events:
-                g=from_event(event,group,idx,rows,overrides)
+                try:
+                    g=from_event(event,group,idx,rows,overrides)
+                except Exception:
+                    if not optional:raise
+                    skipped+=1;continue
                 if g["date_et"] not in wanted:continue
                 key=g["key"]
                 if key in set_aside:continue
@@ -174,6 +197,8 @@ def collect(days,idx,rows,overrides,fetcher=fetch_bytes,groups=None,notes=None):
                 except IdentityConflict as exc:
                     games.pop(key,None);set_aside.add(key)
                     notes.append({"key":key,"kind":"set_aside","detail":f"ESPN's lists disagree about {matchup(g)}; left out of this update ({exc})."})
+            if skipped:
+                notes.append({"key":group,"kind":"games_skipped","detail":f"{skipped} {group} game{'s' if skipped!=1 else ''} on {day} left out because ESPN's record for {'them' if skipped!=1 else 'it'} was incomplete."})
     return games
 
 def display_day(now):
@@ -191,7 +216,7 @@ def window_days(group,day):
 def requested_days(now,prior):
     day=display_day(now)
     groups={}
-    for group in SPORTS:
+    for group in TRACKED:
         for d in window_days(group,day):
             groups.setdefault(d,set()).add(group)
     # Reconcile only previously tracked unresolved games outside normal windows.
@@ -257,7 +282,7 @@ def make_feed(games,prior,cutoff,today,now,observations=None,notes=None):
         if any(d in window_days(s,today) for s in g["sports"]) or (not g["completed"] and g["status"] not in TERMINAL and d<today):
             current.append(g)
     order=lambda g:(g["date_et"],g["start_utc"],g["key"])
-    return {"archive_start":cutoff,"updated_at":now.isoformat(),"current":sorted(current,key=order),"archive":sorted(archive.values(),key=order,reverse=True),"scoreboards":SCOREBOARDS,"display_day":today.isoformat(),"optional_discovery_source":"reviewed_links_only","identity_notes":notes[:MAX_NOTES]}
+    return {"archive_start":cutoff,"updated_at":now.isoformat(),"current":sorted(current,key=order),"archive":sorted(archive.values(),key=order,reverse=True),"scoreboards":SCOREBOARDS,"unavailable_sports":sorted({n["key"] for n in notes if n.get("kind")=="sport_unavailable"}),"display_day":today.isoformat(),"optional_discovery_source":"reviewed_links_only","identity_notes":notes[:MAX_NOTES]}
 
 def write_feed(path,data):
     path.parent.mkdir(parents=True,exist_ok=True)

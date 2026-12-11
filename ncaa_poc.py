@@ -30,6 +30,13 @@ SPORTS = {
     "MBB": ("basketball/mens-college-basketball", 50, "mbb"),
     "WBB": ("basketball/womens-college-basketball", 50, "wbb"),
 }
+# DEC-010 (owner decision, Mega Board repo): men's and women's hockey. Kept apart from SPORTS so the research
+# probes keep their old scope; only the live tracker reads this. ESPN has no group filter for hockey (read-only
+# trial, NCAA-RESEARCH-012), so the group is None and a whole day is requested.
+HOCKEY = {
+    "MIH": ("hockey/mens-college-hockey", None, "mih"),
+    "WIH": ("hockey/womens-college-hockey", None, "wih"),
+}
 RELEASES = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download"
 NUMERIC_ID = re.compile(r"^[1-9][0-9]{0,14}$")
 USER_AGENT = "ncaa-stats-contest-link-poc/0.1 (read-only feasibility probe)"
@@ -137,8 +144,11 @@ def parse_event(event, group):
 
 def scoreboard_url(sport, group, day):
     base = f"https://site.api.espn.com/apis/site/v2/sports/{sport}/scoreboard"
-    return base + "?" + urllib.parse.urlencode({
-        "dates": day.strftime("%Y%m%d"), "groups": group, "limit": 500})
+    query = {"dates": day.strftime("%Y%m%d")}
+    if group is not None:
+        query["groups"] = group
+    query["limit"] = 500
+    return base + "?" + urllib.parse.urlencode(query)
 
 
 def process_day(day, *, offline=None, fetcher=fetch_bytes):
