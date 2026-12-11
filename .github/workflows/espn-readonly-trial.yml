@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Read-only ESPN trial (prints a report, saves nothing)
-        run: python trial_link_gaps.py
+        run: python -u trial_soccer_coverage.py
