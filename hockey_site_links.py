@@ -34,8 +34,21 @@ BLOCK_PAUSE = timedelta(hours=24)
 BOX_PATH = re.compile(r"/box/final/(\d{8})/([a-z0-9_]{1,8})/([a-z0-9_]{1,8})/([mw])")
 RANK = re.compile(r"^\s*[#(]?\d{1,2}[)]?\s+(?=[A-Za-z])")
 # Site team names (as normalised by university_probe.norm) that differ from every ESPN name for the same team.
-# Each entry is reviewed against real games before it is added; an empty table only means fewer links.
-ALIASES = {}
+# Each entry below was seen in real games (read-only trial NCAA-RESEARCH-013, Dec 1-5 2026: the site row and ESPN's
+# game had the same date and scores, and only the school's name was written differently). Add more only the same way;
+# a missing entry only means one fewer link.
+ALIASES = {
+    "assumption": ("assumptioncollege",),
+    "augustana": ("augustanasd",),
+    "lakesuperior": ("lakesuperiorstate",),
+    "longisland": ("longislanduniversity",),
+    "miami": ("miamioh",),            # the only Miami with college hockey
+    "post": ("postuniversity",),
+    "rpi": ("rensselaer",),
+    "saintanselm": ("stanselm",),
+    "stthomas": ("stthomasminnesota",),
+    "union": ("unionny",),            # Union College (NY), the only Union with college hockey
+}
 
 
 def week_pages(today):

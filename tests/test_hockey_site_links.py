@@ -160,6 +160,34 @@ class MatchTests(unittest.TestCase):
         finally:
             H.ALIASES.clear(); H.ALIASES.update(old)
 
+    def test_the_reviewed_aliases_match_the_real_pairs_seen_in_the_trial(self):
+        # (site name, ESPN displayName, ESPN location) taken from real games of Dec 1-5 2026
+        for site_name, espn_name, espn_loc in (
+                ("Union", "Union (NY) Garnet Chargers", "Union (NY)"), ("Saint Anselm", "St. Anselm Hawks", "St. Anselm"),
+                ("Long Island", "Long Island University Long Island University", "Long Island University"),
+                ("Augustana", "Augustana (SD) Vikings", "Augustana (SD)"), ("Lake Superior", "Lake Superior State Lakers", "Lake Superior State"),
+                ("Miami", "Miami (OH) RedHawks", "Miami (OH)"), ("RPI", "Rensselaer Engineers", "Rensselaer"),
+                ("St. Thomas", "St. Thomas-Minnesota Tommies", "St. Thomas-Minnesota"), ("Post", "Post University Eagles", "Post University"),
+                ("Assumption", "Assumption College Greyhounds", "Assumption College")):
+            with self.subTest(site_name):
+                rows, _ = H.parse_rows(page(row("Brown", 3, site_name, 2, "/box/final/20261209/brn/xyz/w")), "w")
+                g = self.game(home=espn_name, home_loc=espn_loc)
+                self.assertEqual(H.link_for(g, rows)[0], "linked")
+
+    def test_every_alias_is_written_in_the_normalised_form_and_never_aliases_a_name_to_itself(self):
+        for key, targets in H.ALIASES.items():
+            self.assertRegex(key, r"^[a-z0-9]+$")
+            self.assertIsInstance(targets, tuple)
+            for target in targets:
+                self.assertRegex(target, r"^[a-z0-9]+$")
+                self.assertNotEqual(key, target)
+
+    def test_a_shootout_game_whose_scores_differ_between_the_sources_gets_no_link(self):
+        # the site lists a tie (3-3); ESPN lists the shootout winner ahead (real case, Harvard at RPI, Dec 4 2026)
+        rows, _ = H.parse_rows(page(row("Harvard", 3, "RPI", 3, "/box/final/20261204/har/ren/m")), "m")
+        g = finished("Rensselaer Engineers", "Harvard Crimson", ("5", "6"), "2026-12-04T23:00Z", league="mens", home_loc="Rensselaer", away_loc="Harvard")
+        self.assertEqual(H.link_for(g, rows), ("none", None))
+
     def test_a_rank_in_front_of_a_name_is_ignored(self):
         rows, _ = H.parse_rows(page(row("#7 Brown", 3, "(12) Boston University", 2, "/box/final/20261209/brn/bu_/w")), "w")
         self.assertEqual(H.link_for(self.game(), rows)[0], "linked")
