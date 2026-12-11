@@ -1,0 +1,17 @@
+name: Hockey site read-only trial 2 (temporary, never merge)
+on:
+  push:
+    branches: [trial/hockey-site-readonly-2-20261211]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Match ten days of real finished games (prints only)
+        run: python -u hockey_site_trial2.py
