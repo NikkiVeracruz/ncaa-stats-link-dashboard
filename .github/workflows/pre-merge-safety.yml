@@ -45,6 +45,20 @@ jobs:
           mkdir -p preview
           python tracker.py --archive-start "$(TZ=America/New_York date +%F)" --output preview/feed.json
           cp site/index.html site/app.js site/style.css preview/
+      - name: Report hockey in the disposable preview (read-only, DEC-010)
+        run: |
+          python - <<'PY'
+          import collections, json
+          feed = json.load(open("preview/feed.json"))
+          assert isinstance(feed.get("unavailable_sports"), list), "the feed must say which sports could not be updated"
+          current = feed["current"]
+          print("CURRENT GAMES BY SPORT", dict(sorted(collections.Counter(s for g in current for s in g["sports"]).items())))
+          print("UNAVAILABLE SPORTS", feed["unavailable_sports"])
+          hockey = [g for g in current if set(g["sports"]) & {"MIH", "WIH"}]
+          print("HOCKEY GAMES", len(hockey), "BY STATE", dict(collections.Counter(g["state"] for g in hockey)))
+          print("HOCKEY LINK KINDS", dict(collections.Counter(k for g in hockey for k in g.get("espn_links", {}))))
+          print("NOTE KINDS", dict(collections.Counter(n["kind"] for n in feed["identity_notes"])))
+          PY
       - name: Install PDF text verification tool for isolated trial
         if: github.head_ref == 'research/bounded-vanderbilt-report-discovery' || github.head_ref == 'feat/verified-wmt-school-pdf-expansion' || github.head_ref == 'feat/wmt-basketball-both-sports' || github.head_ref == 'research/wmt-24-school-batch' || github.head_ref == 'feat/activate-verified-wmt-batch'
         run: |

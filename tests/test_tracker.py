@@ -89,7 +89,10 @@ class TrackerTests(unittest.TestCase):
         def fetch(url):
             calls.append(url);return b'{"events":[]}'
         collect(sorted(groups),self.idx,self.rows,[],fetch,groups)
-        self.assertEqual(len(calls),20)
+        # 14 football (FBS+FCS, 7 days) + 6 basketball (3 days x 2) + 6 hockey (3 days x 2, DEC-010)
+        self.assertEqual(len(calls),26)
+        self.assertEqual(sum('/hockey/' in u for u in calls),6);self.assertTrue(all('groups=' not in u for u in calls if '/hockey/' in u))
+        self.assertEqual(sum('groups=' in u for u in calls),20)
         self.assertTrue(all(len(u.split('dates=')[1].split('&')[0])==8 for u in calls))
 
     def test_scheduled_placeholder(self):
