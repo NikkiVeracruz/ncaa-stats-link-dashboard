@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Read-only ESPN trial (prints a report, saves nothing)
-        run: python -u trial_soccer_coverage2.py
+        run: python -u trial_soccer_coverage3.py
