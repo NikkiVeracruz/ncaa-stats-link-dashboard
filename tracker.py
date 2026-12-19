@@ -87,6 +87,25 @@ def read_overrides(path):
     if not isinstance(rows,list):raise ValueError("Reviewed links must be a list")
     return rows
 
+# DEC-015: playoff games get a short label. ESPN names the round in the game's "notes" ("College Football Playoff First
+# Round Game", "College Football Playoff Quarterfinal at the Vrbo Fiesta Bowl", "FCS Championship - Semifinals", ...).
+# Only these exact shapes are accepted; any other note (an ordinary bowl, odd wording) simply gets no label.
+CFP_NOTE=re.compile(r"College Football Playoff (First Round|Quarterfinal|Semifinal|National Championship)(?: Game)?(?: at the ([A-Za-z0-9][A-Za-z0-9 '&.\-]{0,59}))?")
+FCS_NOTE=re.compile(r"FCS Championship(?: - (First Round|Second Round|Quarterfinals|Semifinals))?")
+def playoff_label(notes):
+    """'College Football Playoff · First Round', 'College Football Playoff · Quarterfinal · Vrbo Fiesta Bowl',
+    'FCS Playoff · Semifinals' or 'FCS Playoff · Championship' from ESPN's game notes; None for anything else."""
+    if not isinstance(notes,list):return None
+    for note in notes:
+        head=note.get("headline") if isinstance(note,dict) else None
+        if not isinstance(head,str) or len(head)>200:continue
+        text=re.sub(r"\s+Presented by\b.*$",""," ".join(head.split()),flags=re.I)
+        m=CFP_NOTE.fullmatch(text)
+        if m:return "College Football Playoff \u00b7 "+m.group(1)+(" \u00b7 "+m.group(2).strip() if m.group(2) else "")
+        m=FCS_NOTE.fullmatch(text)
+        if m:return "FCS Playoff \u00b7 "+(m.group(1) or "Championship")
+    return None
+
 def from_event(event,group,idx,rows,overrides):
     g=parse_event(event,group)
     if not g:raise ValueError("Malformed game")
@@ -110,6 +129,9 @@ def from_event(event,group,idx,rows,overrides):
     g["status_text"]=typ.get("shortDetail") or typ.get("description") or g["status"]
     g["completed"]=bool(typ.get("completed")) and g["status"] in FINAL and state=="post" and g["home_score"] is not None and g["away_score"] is not None
     g["neutral_site"]=bool(comp.get("neutralSite"))
+    if group in ("FBS","FCS"):
+        label=playoff_label(comp.get("notes"))
+        if label:g["playoff"]=label
     if state=="pre":g["home_score"]=g["away_score"]=None
     g["clock"]=rawstatus.get("displayClock") if state=="in" else None
     g["period"]=rawstatus.get("period") if state=="in" else None
