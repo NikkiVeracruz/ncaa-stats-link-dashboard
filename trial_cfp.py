@@ -31,17 +31,6 @@ def show(day, group):
     if not (data.get("events") or []):
         print("  (no events)")
 
-for day, group in [("20261218", 80), ("20261219", 80), ("20261219", 81), ("20261230", 80), ("20261231", 80),
-                   ("20270101", 80), ("20270114", 80), ("20270115", 80), ("20270125", 80)]:
+for day, group in [(d, 81) for d in ('20261212','20261213','20270108','20270109','20270110','20270111')]:
     show(day, group)
 
-# the postseason calendar entries ESPN publishes, if any
-data = get("https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?dates=20261219&groups=80")
-lg = (data.get("leagues") or [{}])[0] if "_error" not in data else {}
-cal = lg.get("calendar") or []
-print("=== calendar (labels only)")
-for c in cal[:12]:
-    if isinstance(c, dict):
-        print("  ", c.get("label"), "|", c.get("startDate"), "|", c.get("endDate"), "|", [x.get("label") for x in (c.get("entries") or [])][:8])
-    else:
-        print("  ", str(c)[:100])
