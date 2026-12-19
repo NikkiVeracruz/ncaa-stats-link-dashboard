@@ -1,0 +1,16 @@
+name: CFP label read-only trial (never merge)
+on:
+  push:
+    branches: ['trial/cfp-label-check-20261219']
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python trial_cfp.py
