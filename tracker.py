@@ -252,6 +252,42 @@ def requested_days(now,prior):
                 groups.setdefault(d,set()).update(g["sports"])
     return groups
 
+# DEC-016: the date of the next game, for a sport with nothing live or scheduled in its window.
+# One look per Eastern day, only for a sport that has had games in the last NEXT_ACTIVE_DAYS days (so the
+# off-season costs no extra requests), going no further than NEXT_LOOKAHEAD days past the window. It uses the
+# same scoreboard requests and the same checks as the normal update. If a look fails for any reason the
+# sport simply has no next date this time; it never stops the update and never marks a sport unavailable.
+NEXT_LOOKAHEAD=14
+NEXT_ACTIVE_DAYS=30
+
+def has_upcoming(group,games):
+    return any(group in g["sports"] and not g["completed"] and g["status"] not in TERMINAL for g in games)
+
+def recently_active(group,games,today):
+    return any(group in g["sports"] and 0<=(today-date.fromisoformat(g["date_et"])).days<=NEXT_ACTIVE_DAYS for g in games)
+
+def find_next_games(today,current,archive,prior,idx,rows,overrides,fetcher=fetch_bytes):
+    out={}
+    prior=prior if isinstance(prior,dict) else {}
+    for group in TRACKED:
+        if has_upcoming(group,current) or not recently_active(group,current+archive,today):continue
+        old=prior.get(group)
+        if isinstance(old,dict) and old.get("checked_on")==today.isoformat():
+            out[group]=old;continue
+        start=max(window_days(group,today))+timedelta(days=1)
+        try:
+            found=None
+            for i in range(NEXT_LOOKAHEAD):
+                day=start+timedelta(days=i);look=[]
+                games=collect([day],idx,rows,overrides,fetcher=fetcher,groups={day:{group}},notes=look)
+                if look:raise RuntimeError("scoreboard not fully read")
+                if any(not g["completed"] and g["status"] not in TERMINAL for g in games.values()):
+                    found=day;break
+            out[group]={"date":found.isoformat() if found else None,"checked_on":today.isoformat(),"looked_through":(start+timedelta(days=NEXT_LOOKAHEAD-1)).isoformat()}
+        except Exception:
+            if isinstance(old,dict):out[group]=old
+    return out
+
 def make_feed(games,prior,cutoff,today,now,observations=None,notes=None):
     notes=[] if notes is None else notes
     cutoff=cutoff.isoformat()
@@ -339,6 +375,8 @@ def main():
     site=attach_site_links(games,prior,now,notes)
     data=make_feed(games,prior,cutoff,today,now,read_overrides(a.observations),notes)
     data["hockey_site"]={"checked_at":now.isoformat(),"paused_until":site["paused_until"],"requests":site["requests"]}
+    try:data["next_games"]=find_next_games(today,data["current"],data["archive"],prior.get("next_games"),idx,rows,read_overrides(ROOT.parent/"reviewed_reports.json"))
+    except Exception:data["next_games"]=prior.get("next_games") if isinstance(prior.get("next_games"),dict) else {}
     print("HOCKEY SITE LINKS",json.dumps({**site,"games_with_link":sum(bool(g.get("site_box_score")) for g in data["current"])}),flush=True)
     for n in data["identity_notes"]:print("IDENTITY NOTE",json.dumps(n),flush=True)
     if "university_discovery" in prior:

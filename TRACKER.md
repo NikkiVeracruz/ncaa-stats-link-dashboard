@@ -73,3 +73,11 @@ The owner asked for a playoff label on the current and all later playoff games. 
 - `College Football Playoff · First Round` / `· Quarterfinal · <bowl name>` / `· Semifinal · <bowl name>` / `· National Championship` (sponsor words such as "Presented by ..." are dropped).
 - `FCS Playoff · Quarterfinals` / `· Semifinals` / `· Championship` (also First Round and Second Round if ESPN uses them).
 Ordinary bowl games and any other wording get no `playoff` field. The list follows ESPN each update, so a game already tracked gets its label on the next update. Nothing else in the saved list, the windows or the links changed. Tests: `tests/test_playoff_label.py`.
+
+## Next game date — December 24, 2026 (DEC-016)
+The owner asked that a college section with no games in its window show the date of its next game beside the "Paused · No Games" tag. The Mega Board can only show what the saved list holds, so `tracker.py` now saves a `next_games` entry per sport (`MBB`, `WBB`, `FBS`, `FCS`, `MIH`, `WIH`): `{"date": "YYYY-MM-DD" or null, "checked_on": <Eastern day>, "looked_through": <last day looked at>}`.
+- **When it looks.** Only for a sport with no live or scheduled game in the saved current list, and only if that sport has had a game in the last 30 days (`NEXT_ACTIVE_DAYS`), so the off-season adds no requests.
+- **How.** One scoreboard request per day, in order, starting the day after the sport's window ends (basketball and hockey: two days ahead; football: the next Thursday), stopping at the first day with an unfinished game, and never more than 14 days (`NEXT_LOOKAHEAD`). Cancelled, postponed and finished games do not count. It uses the same request and the same checks as the normal update.
+- **How often.** Once per Eastern day per sport; later updates that day reuse the saved answer. A sport that has scheduled games again is simply left out.
+- **If it fails.** Nothing stops and no sport is marked unavailable: a failed or incomplete look leaves the sport without a new answer (an older one is kept) until the next day's look.
+Nothing else in the saved list, the windows or the links changed. Tests: `tests/test_next_game.py`.
